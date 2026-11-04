@@ -23,6 +23,12 @@ written to logs.
 * `exit` — exit the program
 
 ## Build and run
+Install the dependencies with:
+
+```sh
+sudo apt update
+sudo apt install build-essential cmake pkg-config libsodium-dev nlohmann-json3-dev
+```
 
 Build the application with:
 
