@@ -3,15 +3,15 @@ Secure Password Manager
 
 ## Project scope
 
-This project is a command-line password manager written in C++. Users will be
-able to create an account, log in with a master password, and add, list, update
+This project is a command-line password manager written in C++. Users can
+create an account, log in with a master password, and add, list, update
 and delete their own credential entries.
 
 The vault will be encrypted before it is stored on disk. Master passwords,
 plaintext credentials and encryption keys will not be stored in files or
 written to logs.
 
-## Planned commands
+## Commands
 
 * `register` — create a new user account
 * `login` — open the user's vault
@@ -42,3 +42,14 @@ The program will be run with:
 ```sh
 ./build/password_manager
 ```
+
+Run the automated tests with:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Encrypted user vaults are stored under `data/` with owner-only permissions.
+Security events are written as JSON lines to `logs/security.log`. The log records
+only fixed event names and outcomes and never records usernames, passwords,
+credentials or encryption keys.

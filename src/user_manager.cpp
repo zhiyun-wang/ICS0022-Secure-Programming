@@ -3,15 +3,33 @@
 #include <limits>
 #include <stdexcept>
 
+namespace {
+AuditEvent eventFor(const std::string& command) {
+    if (command == "add") return AuditEvent::Add;
+    if (command == "list") return AuditEvent::List;
+    if (command == "update") return AuditEvent::Update;
+    return AuditEvent::Delete;
+}
+}
+
 UserManager::~UserManager() { sodium_memzero(key.data(), key.size()); }
 bool UserManager::loggedIn() const { return !username.empty(); }
 
 void UserManager::registerUser() {
     auto name = input("Username: ", 32);
     auto path = vaultPath(name);
-    if (std::filesystem::exists(path)) { std::cout << "Username already exists.\n"; return; }
+    if (std::filesystem::exists(path)) {
+        audit(AuditEvent::Registration, AuditResult::Failure);
+        std::cout << "Username already exists.\n";
+        return;
+    }
     auto password = input("Master password (at least 12 characters): ", 128, true);
-    if (password.size() < 12) { wipe(password); std::cout << "Password is too short.\n"; return; }
+    if (password.size() < 12) {
+        wipe(password);
+        audit(AuditEvent::Registration, AuditResult::Failure);
+        std::cout << "Password is too short.\n";
+        return;
+    }
     Key newKey{};
     try {
         char hash[crypto_pwhash_STRBYTES];
@@ -28,12 +46,22 @@ void UserManager::registerUser() {
         file["salt"] = hex(salt.data(), salt.size());
         writeVault(name, file);
         sodium_memzero(newKey.data(), newKey.size());
+        audit(AuditEvent::Registration, AuditResult::Success);
         std::cout << "Account created. Use login to open the vault.\n";
-    } catch (...) { wipe(password); sodium_memzero(newKey.data(), newKey.size()); throw; }
+    } catch (...) {
+        wipe(password);
+        sodium_memzero(newKey.data(), newKey.size());
+        audit(AuditEvent::Registration, AuditResult::Failure);
+        throw;
+    }
 }
 
 void UserManager::login() {
-    if (loggedIn()) { std::cout << "Log out first.\n"; return; }
+    if (loggedIn()) {
+        audit(AuditEvent::Login, AuditResult::Failure);
+        std::cout << "Log out first.\n";
+        return;
+    }
     auto name = input("Username: ", 32);
     auto password = input("Master password: ", 128, true);
     try {
@@ -48,10 +76,12 @@ void UserManager::login() {
         wipeEntries(entries);
         header = std::move(file);
         username = name;
+        audit(AuditEvent::Login, AuditResult::Success);
         std::cout << "Vault unlocked.\n";
     } catch (...) {
         wipe(password);
         sodium_memzero(key.data(), key.size());
+        audit(AuditEvent::Login, AuditResult::Failure);
         std::cout << "Login failed: incorrect credentials or unreadable vault.\n";
     }
 }
@@ -60,13 +90,20 @@ void UserManager::logout() {
     sodium_memzero(key.data(), key.size());
     username.clear();
     header.clear();
+    audit(AuditEvent::Logout, AuditResult::Success);
     std::cout << "Logged out.\n";
 }
 
 void UserManager::change(const std::string& command) {
-    if (!loggedIn()) { std::cout << "Please log in first.\n"; return; }
-    Json entries = decryptVault(header, key);
+    const auto event = eventFor(command);
+    if (!loggedIn()) {
+        audit(event, AuditResult::Failure);
+        std::cout << "Please log in first.\n";
+        return;
+    }
+    Json entries = Json::array();
     try {
+        entries = decryptVault(header, key);
         if (command == "list") {
             std::cout << "ID | Website | Username | Password\n";
             for (const auto& e : entries)
@@ -76,15 +113,18 @@ void UserManager::change(const std::string& command) {
         } else {
             std::size_t index = entries.size();
             if (command != "add") {
-                auto id = input("Entry ID: ", 10);
-                if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos)
+                auto id = input("Entry ID: ", 20);
+                if (!validUnsignedId(id))
                     throw std::runtime_error("Invalid ID.");
                 auto number = std::stoull(id);
                 for (std::size_t i = 0; i < entries.size(); ++i)
                     if (entries[i].at("id").get<unsigned long long>() == number) index = i;
                 if (index == entries.size()) throw std::runtime_error("Entry not found.");
             }
-            if (command == "delete") entries.erase(index);
+            if (command == "delete") {
+                wipeEntry(entries[index]);
+                entries.erase(index);
+            }
             else {
                 if (entries.size() >= 1000 && command == "add") throw std::runtime_error("Vault is full.");
                 unsigned long long id = 1;
@@ -100,7 +140,7 @@ void UserManager::change(const std::string& command) {
                 entry["password"] = input("Account password: ", 128, true);
                 if (command == "add") entries.push_back(std::move(entry));
                 else {
-                    wipe(entries[index]["password"].get_ref<std::string&>());
+                    wipeEntry(entries[index]);
                     entries[index] = std::move(entry);
                 }
             }
@@ -111,5 +151,10 @@ void UserManager::change(const std::string& command) {
             std::cout << "Vault saved.\n";
         }
         wipeEntries(entries);
-    } catch (...) { wipeEntries(entries); throw; }
+        audit(event, AuditResult::Success);
+    } catch (...) {
+        wipeEntries(entries);
+        audit(event, AuditResult::Failure);
+        throw;
+    }
 }

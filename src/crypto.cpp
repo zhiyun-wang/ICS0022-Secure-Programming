@@ -6,14 +6,37 @@ void wipe(std::string& value) {
     value.clear();
 }
 
-void wipeEntries(Json& entries) {
-    for (auto& entry : entries) {
-        for (const char* field : {"website", "username", "password"}) {
-            if (entry.contains(field) && entry[field].is_string())
-                wipe(entry[field].get_ref<std::string&>());
+void wipeEntry(Json& entry) {
+    for (const char* field : {"website", "username", "password"}) {
+        if (entry.contains(field) && entry[field].is_string()) {
+            wipe(entry[field].get_ref<std::string&>());
         }
     }
+}
+
+void wipeEntries(Json& entries) {
+    for (auto& entry : entries) wipeEntry(entry);
     entries.clear();
+}
+
+bool validText(const std::string& value, std::size_t maximum) {
+    if (value.empty() || value.size() > maximum) return false;
+    for (unsigned char c : value) {
+        if (c < 32 || c == 127) return false;
+    }
+    return true;
+}
+
+bool validUnsignedId(const std::string& value) {
+    if (value.empty() || value.size() > 20 ||
+        value.find_first_not_of("0123456789") != std::string::npos) return false;
+    try {
+        std::size_t used = 0;
+        std::stoull(value, &used);
+        return used == value.size();
+    } catch (...) {
+        return false;
+    }
 }
 
 std::string hex(const unsigned char* data, std::size_t size) {
@@ -54,8 +77,11 @@ Json encryptVault(const Json& entries, const Key& key) {
         reinterpret_cast<const unsigned char*>(plain.data()), plain.size(),
         nullptr, 0, nullptr, nonce.data(), key.data());
     wipe(plain);
-    return {{"nonce", hex(nonce.data(), nonce.size())},
-            {"ciphertext", hex(reinterpret_cast<const unsigned char*>(cipher.data()), cipher.size())}};
+    const std::string nonceHex = hex(nonce.data(), nonce.size());
+    const std::string cipherHex =
+        hex(reinterpret_cast<const unsigned char*>(cipher.data()), cipher.size());
+    wipe(cipher);
+    return {{"nonce", nonceHex}, {"ciphertext", cipherHex}};
 }
 
 Json decryptVault(const Json& file, const Key& key) {
@@ -71,8 +97,12 @@ Json decryptVault(const Json& file, const Key& key) {
         reinterpret_cast<const unsigned char*>(cipher.data()), cipher.size(), nullptr, 0,
         reinterpret_cast<const unsigned char*>(nonce.data()), key.data()) != 0) {
         wipe(plain);
+        wipe(cipher);
+        wipe(nonce);
         throw std::runtime_error("Cannot unlock vault.");
     }
+    wipe(cipher);
+    wipe(nonce);
     plain.resize(static_cast<std::size_t>(length));
     try {
         Json entries = Json::parse(plain);

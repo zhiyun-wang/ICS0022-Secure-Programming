@@ -29,7 +29,7 @@ std::string input(const std::string& prompt, std::size_t maximum, bool hidden) {
         std::cout << '\n';
     }
     if (!std::cin && value.empty()) throw std::runtime_error("Input ended.");
-    if (invalid || value.empty()) {
+    if (invalid || !validText(value, maximum)) {
         wipe(value);
         throw std::runtime_error("Input is empty, too long or contains control characters.");
     }
@@ -50,8 +50,12 @@ int main() {
             else if (command == "logout") manager.logout();
             else if (command == "add" || command == "list" || command == "update" || command == "delete")
                 manager.change(command);
-            else std::cout << "Unknown command.\n";
+            else {
+                audit(AuditEvent::InvalidCommand, AuditResult::Failure);
+                std::cout << "Unknown command.\n";
+            }
         } catch (const std::exception&) {
+            audit(AuditEvent::InputRejected, AuditResult::Failure);
             std::cout << "Operation failed. Check the input and try again.\n";
         }
     }
